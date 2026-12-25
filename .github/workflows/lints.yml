@@ -22,5 +22,7 @@ jobs:
         run: cargo clippy --verbose --all --no-default-features --features=clap
       - name: Check Clippy lints (color feature)
         run: cargo clippy --verbose --all --no-default-features --features=color
+      - name: Check Clippy lints (log feature)
+        run: cargo clippy --verbose --all --no-default-features --features=log
       - name: Check Clippy lints (serde feature)
         run: cargo clippy --verbose --all --no-default-features --features=serde

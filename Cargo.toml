@@ -8,15 +8,16 @@ edition = "2024"
 rust-version = "1.88.0"
 
 [features]
-default = ["serde"]
+default = ["log", "serde"]
 clap = ["dep:clap"]
-color = ["clap?/color", "env_logger/auto-color"]
+color = ["clap?/color", "env_logger?/auto-color"]
+log = ["dep:env_logger", "dep:log"]
 serde = ["dep:postcard", "dep:serde"]
 
 [dependencies]
 blake3 = "1.8.9"
 clap = { optional = true, version = "4.6.10", default-features = false, features = ["derive", "help", "std", "suggestions"] }
-env_logger = { version = "0.11.13", default-features = false }
-log = "0.4.35"
+env_logger = { optional = true, version = "0.11.13", default-features = false }
+log = { optional = true, version = "0.4.35" }
 postcard = { optional = true, version = "1.2.0", default-features = false, features = ["use-std"] }
 serde = { optional = true, version = "1.0.230", features = ["derive"] }

@@ -5,6 +5,7 @@ use serde::{Deserializer, Serializer};
 use std::collections::{HashMap, hash_map};
 use std::fmt::Debug;
 use std::hash::Hash;
+#[cfg(feature = "log")]
 use std::time::Duration;
 
 #[derive(Debug)]
@@ -129,12 +130,15 @@ where
     }
 }
 
+#[cfg(feature = "log")]
 pub fn throughput(bytes: u64, duration: Duration) -> Bytes<u64> {
     Bytes((bytes as f64 / duration.as_secs_f64()) as u64)
 }
 
+#[cfg(feature = "log")]
 pub struct Bytes<T>(pub T);
 
+#[cfg(feature = "log")]
 impl Debug for Bytes<u64> {
     #[expect(non_upper_case_globals)]
     fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

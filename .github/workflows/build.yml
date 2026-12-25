@@ -30,5 +30,7 @@ jobs:
         run: cargo build --verbose --all --no-default-features --features=clap
       - name: Build (color feature)
         run: cargo build --verbose --all --no-default-features --features=color
+      - name: Build (log feature)
+        run: cargo build --verbose --all --no-default-features --features=log
       - name: Build (serde feature)
         run: cargo build --verbose --all --no-default-features --features=serde

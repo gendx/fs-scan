@@ -1,9 +1,10 @@
+mod log;
 mod scan;
 mod util;
 
+use crate::log::{error, info};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
-use log::{error, info};
 use scan::{DiffOptions, ResultStr, Scan};
 #[cfg(not(feature = "clap"))]
 use std::env;
@@ -98,6 +99,7 @@ enum Command {
 }
 
 fn main() {
+    #[cfg(feature = "log")]
     env_logger::init();
     cli();
 }

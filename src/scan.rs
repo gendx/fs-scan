@@ -1,8 +1,10 @@
-use crate::util::{Bytes, DeepDiff, Diff, ZipMapValue, throughput, zip_map_ref};
+use crate::log::{debug, error, info, trace};
+#[cfg(feature = "log")]
+use crate::util::{Bytes, throughput};
+use crate::util::{DeepDiff, Diff, ZipMapValue, zip_map_ref};
 #[cfg(feature = "serde")]
 use crate::util::{deserialize_hash, serialize_hash};
 use blake3::Hasher;
-use log::{debug, error, info, trace};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -11,6 +13,7 @@ use std::fs::{self, DirEntry, File};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+#[cfg(feature = "log")]
 use std::time::Instant;
 use std::time::SystemTime;
 
@@ -52,6 +55,7 @@ struct ScanFile {
 }
 
 pub fn scan(dir: &Path) -> ResultStr<(u64, u64, Scan)> {
+    #[cfg(feature = "log")]
     let start = Instant::now();
 
     info!("scanning directory: {dir:?}");
@@ -111,7 +115,9 @@ pub fn scan(dir: &Path) -> ResultStr<(u64, u64, Scan)> {
         })
         .collect();
 
+    #[cfg(feature = "log")]
     let duration = start.elapsed();
+    #[cfg(feature = "log")]
     let speed = throughput(total_bytes, duration);
     info!(
         "scanned directory of {:?} in {total_files} files in {duration:?} ({speed:?}/s): {dir:?}",
@@ -121,6 +127,7 @@ pub fn scan(dir: &Path) -> ResultStr<(u64, u64, Scan)> {
 }
 
 fn hash_file(file: &Path) -> ResultStr<(u64, blake3::Hash)> {
+    #[cfg(feature = "log")]
     let start = Instant::now();
 
     let mut f = File::open(file).map_err(|e| e.to_string())?;
@@ -128,7 +135,9 @@ fn hash_file(file: &Path) -> ResultStr<(u64, blake3::Hash)> {
     let bytes = io::copy(&mut f, &mut hasher).map_err(|e| e.to_string())?;
     let hash = hasher.finalize();
 
+    #[cfg(feature = "log")]
     let duration = start.elapsed();
+    #[cfg(feature = "log")]
     let speed = throughput(bytes, duration);
     trace!(
         "hashed file of {:?} in {duration:?} ({speed:?}/s): {file:?} -> h = {}",
