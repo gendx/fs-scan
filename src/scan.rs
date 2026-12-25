@@ -1,0 +1,328 @@
+use crate::util::{Bytes, DeepDiff, Diff, ZipMapValue, throughput, zip_map_ref};
+#[cfg(feature = "serde")]
+use crate::util::{deserialize_hash, serialize_hash};
+use blake3::Hasher;
+use log::{debug, error, info, trace};
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs::{self, DirEntry, File};
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::time::Instant;
+use std::time::SystemTime;
+
+pub type ResultStr<T> = Result<T, String>;
+
+#[derive(Debug)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Scan {
+    map: HashMap<OsString, ScanEntryWrapper>,
+}
+
+type ScanEntryWrapper = ResultStr<(Metadata, ResultStr<ScanEntry>)>;
+
+#[derive(Debug)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+enum ScanEntry {
+    Directory(Scan),
+    File(ScanFile),
+    Other,
+}
+
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+struct Metadata {
+    len: u64,
+    mode: u32,
+    symlink: bool,
+    modified: Option<SystemTime>,
+    accessed: Option<SystemTime>,
+    created: Option<SystemTime>,
+}
+
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+struct ScanFile {
+    #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_hash"))]
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_hash"))]
+    blake3: blake3::Hash,
+}
+
+pub fn scan(dir: &Path) -> ResultStr<(u64, u64, Scan)> {
+    let start = Instant::now();
+
+    info!("scanning directory: {dir:?}");
+    let entries: Vec<DirEntry> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|entry| match entry {
+            Err(e) => {
+                error!("failed to read a directory entry: {e:?}");
+                None
+            }
+            Ok(entry) => Some(entry),
+        })
+        .collect();
+    debug!("directory contains {} entries: {dir:?}", entries.len());
+
+    let mut total_bytes = 0;
+    let mut total_files = 0;
+    let map = entries
+        .into_iter()
+        .map(|entry| {
+            let name = entry.file_name();
+            trace!("inspecting entry: {name:?}");
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(e) => {
+                    error!("failed to read metadata for entry: {name:?}");
+                    return (name, Err(e.to_string()));
+                }
+            };
+
+            let meta = Metadata {
+                len: metadata.len(),
+                mode: metadata.mode(),
+                symlink: metadata.is_symlink(),
+                modified: metadata.modified().ok(),
+                accessed: metadata.accessed().ok(),
+                created: metadata.created().ok(),
+            };
+            trace!("entry metadata: {meta:?}");
+
+            let scan_entry = if metadata.is_dir() {
+                scan(&entry.path()).map(|(bytes, files, d)| {
+                    total_bytes += bytes;
+                    total_files += files;
+                    ScanEntry::Directory(d)
+                })
+            } else if metadata.is_file() {
+                total_files += 1;
+                hash_file(&entry.path()).map(|(bytes, blake3)| {
+                    total_bytes += bytes;
+                    ScanEntry::File(ScanFile { blake3 })
+                })
+            } else {
+                Ok(ScanEntry::Other)
+            };
+            (name, Ok((meta, scan_entry)))
+        })
+        .collect();
+
+    let duration = start.elapsed();
+    let speed = throughput(total_bytes, duration);
+    info!(
+        "scanned directory of {:?} in {total_files} files in {duration:?} ({speed:?}/s): {dir:?}",
+        Bytes(total_bytes)
+    );
+    Ok((total_bytes, total_files, Scan { map }))
+}
+
+fn hash_file(file: &Path) -> ResultStr<(u64, blake3::Hash)> {
+    let start = Instant::now();
+
+    let mut f = File::open(file).map_err(|e| e.to_string())?;
+    let mut hasher = Hasher::new();
+    let bytes = io::copy(&mut f, &mut hasher).map_err(|e| e.to_string())?;
+    let hash = hasher.finalize();
+
+    let duration = start.elapsed();
+    let speed = throughput(bytes, duration);
+    trace!(
+        "hashed file of {:?} in {duration:?} ({speed:?}/s): {file:?} -> h = {}",
+        Bytes(bytes),
+        hash.to_hex()
+    );
+    Ok((bytes, hash))
+}
+
+#[derive(Debug)]
+pub struct DiffOptions {
+    /// Compare modification times.
+    pub modified: bool,
+    /// Compare access times.
+    pub accessed: bool,
+    /// Compare creation times.
+    pub created: bool,
+    /// Compare lengths.
+    pub lengths: bool,
+}
+
+#[derive(Debug)]
+pub struct ScanDiff<'a> {
+    added: HashMap<&'a OsString, &'a ScanEntryWrapper>,
+    removed: HashMap<&'a OsString, &'a ScanEntryWrapper>,
+    modified: HashMap<
+        &'a OsString,
+        DeepDiff<&'a ScanEntryWrapper, (MetadataDiff, ScanEntryDiffWrapper<'a>)>,
+    >,
+}
+
+impl ScanDiff<'_> {
+    fn is_same(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.modified.is_empty()
+    }
+}
+
+impl Scan {
+    pub fn diff<'a>(&'a self, other: &'a Self, options: &DiffOptions) -> ScanDiff<'a> {
+        let mut added = HashMap::new();
+        let mut removed = HashMap::new();
+        let mut modified = HashMap::new();
+
+        for (k, v) in zip_map_ref(&self.map, &other.map) {
+            match v {
+                ZipMapValue::Added(v) => {
+                    added.insert(k, v);
+                }
+                ZipMapValue::Removed(v) => {
+                    removed.insert(k, v);
+                }
+                ZipMapValue::Both(left, right) => {
+                    let diff = match (left, right) {
+                        (Ok(_), Err(_)) | (Err(_), Ok(_)) | (Err(_), Err(_)) => {
+                            DeepDiff::Different { left, right }
+                        }
+                        (Ok(v), Ok(w)) => match (&v.1, &w.1) {
+                            (Ok(_), Err(_)) | (Err(_), Ok(_)) | (Err(_), Err(_)) => {
+                                DeepDiff::Different { left, right }
+                            }
+                            (Ok(a), Ok(b)) => {
+                                let meta_diff = v.0.diff(w.0, options);
+                                let entry_diff = a.diff(b, options);
+                                if meta_diff.is_same() && entry_diff.is_same() {
+                                    DeepDiff::Same
+                                } else {
+                                    DeepDiff::Deeper((meta_diff, entry_diff))
+                                }
+                            }
+                        },
+                    };
+                    if !diff.is_same() {
+                        modified.insert(k, diff);
+                    }
+                }
+            }
+        }
+
+        ScanDiff {
+            added,
+            removed,
+            modified,
+        }
+    }
+}
+
+#[derive(Debug)]
+#[expect(dead_code)]
+enum ScanEntryDiff<'a> {
+    Directory(&'a Scan),
+    File(ScanFile),
+    Other,
+}
+
+type ScanEntryDiffWrapper<'a> = DeepDiff<ScanEntryDiff<'a>, ScanDiff<'a>>;
+
+impl ScanEntry {
+    fn diff<'a>(&'a self, other: &'a Self, options: &DiffOptions) -> ScanEntryDiffWrapper<'a> {
+        match (self, other) {
+            (ScanEntry::Other, ScanEntry::Other) => DeepDiff::Same,
+            (ScanEntry::Other, ScanEntry::File(f)) => DeepDiff::Different {
+                left: ScanEntryDiff::Other,
+                right: ScanEntryDiff::File(*f),
+            },
+            (ScanEntry::File(f), ScanEntry::Other) => DeepDiff::Different {
+                left: ScanEntryDiff::File(*f),
+                right: ScanEntryDiff::Other,
+            },
+            (ScanEntry::Other, ScanEntry::Directory(d)) => DeepDiff::Different {
+                left: ScanEntryDiff::Other,
+                right: ScanEntryDiff::Directory(d),
+            },
+            (ScanEntry::Directory(d), ScanEntry::Other) => DeepDiff::Different {
+                left: ScanEntryDiff::Directory(d),
+                right: ScanEntryDiff::Other,
+            },
+            (ScanEntry::File(f), ScanEntry::File(g)) => f
+                .diff(*g)
+                .map(|blake3| ScanEntryDiff::File(ScanFile { blake3 }))
+                .deeper(),
+            (ScanEntry::File(f), ScanEntry::Directory(d)) => DeepDiff::Different {
+                left: ScanEntryDiff::File(*f),
+                right: ScanEntryDiff::Directory(d),
+            },
+            (ScanEntry::Directory(d), ScanEntry::File(f)) => DeepDiff::Different {
+                left: ScanEntryDiff::Directory(d),
+                right: ScanEntryDiff::File(*f),
+            },
+            (ScanEntry::Directory(d), ScanEntry::Directory(e)) => {
+                let diff = d.diff(e, options);
+                if diff.is_same() {
+                    DeepDiff::Same
+                } else {
+                    DeepDiff::Deeper(diff)
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct MetadataDiff {
+    len: Diff<u64>,
+    mode: Diff<u32>,
+    symlink: Diff<bool>,
+    modified: Diff<Option<SystemTime>>,
+    accessed: Diff<Option<SystemTime>>,
+    created: Diff<Option<SystemTime>>,
+}
+
+impl MetadataDiff {
+    fn is_same(&self) -> bool {
+        self.len.is_same()
+            && self.mode.is_same()
+            && self.symlink.is_same()
+            && self.modified.is_same()
+            && self.accessed.is_same()
+            && self.created.is_same()
+    }
+}
+
+impl Metadata {
+    fn diff(self, other: Self, options: &DiffOptions) -> MetadataDiff {
+        MetadataDiff {
+            len: if options.lengths {
+                Diff::new(self.len, other.len)
+            } else {
+                Diff::Same
+            },
+            mode: Diff::new(self.mode, other.mode),
+            symlink: Diff::new(self.symlink, other.symlink),
+            modified: if options.modified {
+                Diff::new(self.modified, other.modified)
+            } else {
+                Diff::Same
+            },
+            accessed: if options.accessed {
+                Diff::new(self.accessed, other.accessed)
+            } else {
+                Diff::Same
+            },
+            created: if options.created {
+                Diff::new(self.created, other.created)
+            } else {
+                Diff::Same
+            },
+        }
+    }
+}
+
+type ScanFileDiff = Diff<blake3::Hash>;
+
+impl ScanFile {
+    fn diff(self, other: Self) -> ScanFileDiff {
+        Diff::new(self.blake3, other.blake3)
+    }
+}
