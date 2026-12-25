@@ -5,7 +5,7 @@ authors = ["Guillaume Endignoux <ggendx@gmail.com>"]
 license = "MIT"
 repository = "https://codeberg.org/gendx/fs-scan"
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.88.0"
 
 [features]
 default = ["serde"]
