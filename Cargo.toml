@@ -10,12 +10,12 @@ rust-version = "1.88.0"
 [features]
 default = ["serde"]
 clap = ["dep:clap"]
-color = ["env_logger/auto-color"]
+color = ["clap?/color", "env_logger/auto-color"]
 serde = ["dep:postcard", "dep:serde"]
 
 [dependencies]
 blake3 = "1.8.9"
-clap = { optional = true, version = "4.6.10", features = ["derive"] }
+clap = { optional = true, version = "4.6.10", default-features = false, features = ["derive", "help", "std", "suggestions"] }
 env_logger = { version = "0.11.13", default-features = false }
 log = "0.4.35"
 postcard = { optional = true, version = "1.2.0", default-features = false, features = ["use-std"] }
