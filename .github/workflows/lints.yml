@@ -1,0 +1,26 @@
+on: [push, pull_request]
+name: Lints on nightly toolchain
+jobs:
+  clippy:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: clippy
+
+      - name: Check Clippy lints (default features)
+        run: cargo clippy --verbose --all
+      - name: Check Clippy lints (no default features)
+        run: cargo clippy --verbose --all --no-default-features
+      - name: Check Clippy lints (all features)
+        run: cargo clippy --verbose --all --all-features
+
+      - name: Check Clippy lints (clap feature)
+        run: cargo clippy --verbose --all --no-default-features --features=clap
+      - name: Check Clippy lints (color feature)
+        run: cargo clippy --verbose --all --no-default-features --features=color
+      - name: Check Clippy lints (serde feature)
+        run: cargo clippy --verbose --all --no-default-features --features=serde
