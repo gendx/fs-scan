@@ -26,3 +26,5 @@ jobs:
         run: cargo clippy --verbose --all --no-default-features --features=log
       - name: Check Clippy lints (serde feature)
         run: cargo clippy --verbose --all --no-default-features --features=serde
+      - name: Check Clippy lints (tui feature)
+        run: cargo clippy --verbose --all --no-default-features --features=tui

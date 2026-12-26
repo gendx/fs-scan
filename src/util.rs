@@ -135,10 +135,10 @@ pub fn throughput(bytes: u64, duration: Duration) -> Bytes<u64> {
     Bytes((bytes as f64 / duration.as_secs_f64()) as u64)
 }
 
-#[cfg(feature = "log")]
+#[cfg(any(feature = "log", feature = "tui"))]
 pub struct Bytes<T>(pub T);
 
-#[cfg(feature = "log")]
+#[cfg(any(feature = "log", feature = "tui"))]
 impl Debug for Bytes<u64> {
     #[expect(non_upper_case_globals)]
     fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

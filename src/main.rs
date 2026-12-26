@@ -1,5 +1,7 @@
 mod log;
 mod scan;
+#[cfg(feature = "tui")]
+mod tui;
 mod util;
 
 use crate::log::{error, info};
@@ -13,6 +15,8 @@ use std::fmt::Debug;
 use std::fs::File;
 #[cfg(feature = "serde")]
 use std::io::{self, BufWriter, Read};
+#[cfg(feature = "tui")]
+use tui::App;
 
 /// Program to recursively compare directories.
 #[cfg(feature = "clap")]
@@ -96,6 +100,12 @@ enum Command {
         #[arg(long = "no-lengths", overrides_with = "lengths")]
         _no_lengths: bool,
     },
+    /// Display a report in a TUI.
+    #[cfg(feature = "tui")]
+    Tui {
+        /// Report file to display.
+        report: String,
+    },
 }
 
 fn main() {
@@ -159,6 +169,20 @@ fn cli() {
             let mut reference = None;
             for r in &reports {
                 diff_report(r, &mut reference, &options);
+            }
+        }
+        #[cfg(feature = "tui")]
+        Command::Tui { report } => {
+            let scan = match load_report(&report) {
+                Ok(scan) => scan,
+                Err(e) => {
+                    error!("failed to load report {report:?}: {e:?}");
+                    return;
+                }
+            };
+            match App::run(&scan.expand().0) {
+                Ok(()) => (),
+                Err(e) => error!("tui failed: {e:?}"),
             }
         }
     }
@@ -252,6 +276,29 @@ fn cli() {
                         diff_report(&r, &mut reference, &options);
                     }
                 }
+            }
+        }
+        #[cfg(feature = "tui")]
+        "tui" => {
+            let Some(report) = args.next() else {
+                error!("missing report argument");
+                return;
+            };
+            let None = args.next() else {
+                error!("too many arguments");
+                return;
+            };
+
+            let scan = match load_report(&report) {
+                Ok(scan) => scan,
+                Err(e) => {
+                    error!("failed to load report {report:?}: {e:?}");
+                    return;
+                }
+            };
+            match App::run(&scan.expand().0) {
+                Ok(()) => (),
+                Err(e) => error!("tui failed: {e:?}"),
             }
         }
         _ => error!("unknown command: {command:?}"),

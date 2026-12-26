@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, DirEntry, File};
 use std::io;
+#[cfg(feature = "tui")]
+use std::ops::AddAssign;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 #[cfg(feature = "log")]
@@ -37,13 +39,13 @@ enum ScanEntry {
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-struct Metadata {
-    len: u64,
-    mode: u32,
+pub struct Metadata {
+    pub len: u64,
+    pub mode: u32,
     symlink: bool,
-    modified: Option<SystemTime>,
-    accessed: Option<SystemTime>,
-    created: Option<SystemTime>,
+    pub modified: Option<SystemTime>,
+    pub accessed: Option<SystemTime>,
+    pub created: Option<SystemTime>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -333,5 +335,92 @@ type ScanFileDiff = Diff<blake3::Hash>;
 impl ScanFile {
     fn diff(self, other: Self) -> ScanFileDiff {
         Diff::new(self.blake3, other.blake3)
+    }
+}
+
+#[cfg(feature = "tui")]
+pub struct ExpandedScan {
+    pub map: HashMap<OsString, ExpandedScanEntryWrapper>,
+}
+
+#[cfg(feature = "tui")]
+type ExpandedScanEntryWrapper = ResultStr<(Metadata, Summary, ResultStr<ExpandedScanEntry>)>;
+
+#[cfg(feature = "tui")]
+pub enum ExpandedScanEntry {
+    Directory(ExpandedScan),
+    File,
+    Other,
+}
+
+#[cfg(feature = "tui")]
+#[derive(Default)]
+pub struct Summary {
+    pub total_bytes: u64,
+    pub total_files: u64,
+}
+
+#[cfg(feature = "tui")]
+impl From<&Metadata> for Summary {
+    fn from(metadata: &Metadata) -> Self {
+        Self {
+            total_bytes: metadata.len,
+            total_files: 1,
+        }
+    }
+}
+
+#[cfg(feature = "tui")]
+impl AddAssign<&Self> for Summary {
+    fn add_assign(&mut self, other: &Self) {
+        self.total_bytes += other.total_bytes;
+        self.total_files += other.total_files;
+    }
+}
+
+#[cfg(feature = "tui")]
+impl Scan {
+    pub fn expand(&self) -> (ExpandedScan, Summary) {
+        let mut total = Summary::default();
+        let scan = ExpandedScan {
+            map: self
+                .map
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        match v {
+                            Ok((metadata, entry)) => {
+                                let (entry, summary) = match entry {
+                                    Ok(entry) => {
+                                        let (entry, summary) = entry.expand(metadata);
+                                        (Ok(entry), summary)
+                                    }
+                                    Err(e) => (Err(e.clone()), Summary::default()),
+                                };
+                                total += &summary;
+                                Ok((*metadata, summary, entry))
+                            }
+                            Err(e) => Err(e.clone()),
+                        },
+                    )
+                })
+                .collect(),
+        };
+        (scan, total)
+    }
+}
+
+#[cfg(feature = "tui")]
+impl ScanEntry {
+    pub fn expand(&self, metadata: &Metadata) -> (ExpandedScanEntry, Summary) {
+        match self {
+            ScanEntry::Directory(scan) => {
+                let (scan, summary) = scan.expand();
+                (ExpandedScanEntry::Directory(scan), summary)
+            }
+            ScanEntry::File(_) => (ExpandedScanEntry::File, Summary::from(metadata)),
+            ScanEntry::Other => (ExpandedScanEntry::Other, Summary::from(metadata)),
+        }
     }
 }
