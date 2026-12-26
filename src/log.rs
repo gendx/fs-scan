@@ -54,4 +54,7 @@ macro_rules! trace {
     };
 }
 
-pub(crate) use {debug, error, info, trace};
+pub(crate) use debug;
+pub(crate) use error;
+pub(crate) use info;
+pub(crate) use trace;
